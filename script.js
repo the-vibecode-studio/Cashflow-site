@@ -1,148 +1,213 @@
-// Minimal interaction: mobile nav, smooth scroll, active nav, reveal on scroll
-(function(){
-  const navToggle = document.getElementById('navToggle');
-  const primaryNav = document.getElementById('primaryNav');
-  const yearEl = document.getElementById('year');
-  const showcaseTrack = document.querySelector('.showcase-track');
-  const showcaseSlides = showcaseTrack ? Array.from(showcaseTrack.querySelectorAll('.showcase-slide')) : [];
-  const showcaseDots = Array.from(document.querySelectorAll('.showcase-dot'));
-  const showcasePrev = document.querySelector('.showcase-nav-prev');
-  const showcaseNext = document.querySelector('.showcase-nav-next');
+const $ = (selector) => document.querySelector(selector);
+const all = (selector) => Array.from(document.querySelectorAll(selector));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  if(yearEl) yearEl.textContent = new Date().getFullYear();
+$('#year').textContent = new Date().getFullYear();
 
-  // Mobile nav toggle
-  if(navToggle && primaryNav){
-    navToggle.addEventListener('click', () => {
-      const expanded = navToggle.getAttribute('aria-expanded') === 'true';
-      navToggle.setAttribute('aria-expanded', String(!expanded));
-      primaryNav.style.display = expanded ? '' : 'flex';
-      primaryNav.style.flexDirection = 'column';
-      primaryNav.style.gap = '12px';
-    });
+const menu = $('#navToggle');
+function closeMenu() {
+  menu.setAttribute('aria-expanded', 'false');
+}
+menu.addEventListener('click', () => {
+  menu.setAttribute('aria-expanded', menu.getAttribute('aria-expanded') !== 'true');
+});
+document.addEventListener('click', event => {
+  if (!menu.contains(event.target)) closeMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+    closeMenu();
+    menu.focus();
   }
+});
+$('.nav').addEventListener('focusout', event => {
+  if (!event.currentTarget.contains(event.relatedTarget)) closeMenu();
+});
 
-  // Smooth anchor scroll with respect for reduced motion
-  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  document.querySelectorAll('a[href^="#"]').forEach(a=>{
-    a.addEventListener('click', (e)=>{
-      const href = a.getAttribute('href');
-      if(!href || href === '#') return;
-      if(href.startsWith('#')){
-        const el = document.querySelector(href);
-        if(el){
-          e.preventDefault();
-          const top = el.getBoundingClientRect().top + window.pageYOffset - 64;
-          if(prefersReduced) window.scrollTo(0, top);
-          else window.scrollTo({top,behavior:'smooth'});
-          // close mobile nav if open
-          if(navToggle && navToggle.getAttribute('aria-expanded') === 'true'){
-            navToggle.click();
-          }
-        }
-      }
-    });
+// Draw a ribbon of curves once. The entrance animation moves the whole SVG.
+const waves = $('#wave-lines');
+for (let i = 0; i < 44; i++) {
+  const t = i / 43;
+  const line = document.createElementNS(waves.namespaceURI, 'path');
+  line.setAttribute('d', `M-20 ${630 + t * 145}
+    C340 ${1010 - t * 370}, 480 ${450 + t * 345}, 820 ${555 + t * 150}
+    S1190 ${280 + t * 320}, 1460 ${65 + t * 370}`);
+  waves.append(line);
+}
+
+// The tour is manual until a visitor asks for playback. Preserve elapsed
+// time while paused, off screen, or in a background tab.
+const stage = $('.tour-stage');
+const chapterList = $('.chapters');
+const chapters = all('.chapters button');
+const screens = all('.screens img');
+const playback = $('#playback');
+const theme = $('#theme');
+const duration = 5200;
+let current = 0;
+let elapsed = 0;
+let playing = false;
+let visible = true;
+let frame;
+let lastTime;
+
+function showScreen(index, direction = 1) {
+  elapsed = 0;
+  current = (index + screens.length) % screens.length;
+  stage.classList.remove('highlight');
+  stage.dataset.active = chapters[current].dataset.screen;
+  $('.screens').style.setProperty('--direction', direction * 12 + '%');
+  screens.forEach((image, i) => {
+    const active = i === current;
+    image.classList.toggle('current', active);
+    image.setAttribute('aria-hidden', !active);
+    chapters[i].setAttribute('aria-pressed', active);
   });
+  $('.tour-position').textContent = [current + 1, screens.length]
+    .map(n => String(n).padStart(2, '0')).join(' / ');
+}
 
-  // Active nav while scrolling
-  const navLinks = Array.from(document.querySelectorAll('.nav-list a'));
-  const sections = navLinks.map(l => document.querySelector(l.getAttribute('href'))).filter(Boolean);
-  function onScroll(){
-    const pos = window.pageYOffset + 100;
-    let current = sections[0];
-    for(const s of sections){
-      if(s.offsetTop <= pos) current = s;
+function tick(now) {
+  elapsed += now - lastTime;
+  lastTime = now;
+  if (elapsed >= duration) {
+    if (current === screens.length - 1) {
+      setPlaying(false);
+      return;
     }
-    navLinks.forEach(l=>{
-      l.classList.toggle('active', l.getAttribute('href') === ('#' + current.id));
-    });
+    showScreen(current + 1);
   }
-  window.addEventListener('scroll', onScroll, {passive:true});
-  onScroll();
+  if (!reduceMotion.matches) {
+    stage.classList.toggle('highlight', elapsed > 1100 && elapsed < duration - 900);
+    chapterList.style.setProperty('--progress', elapsed / duration * 100 + '%');
+  }
+  frame = requestAnimationFrame(tick);
+}
 
-  // Reveal on scroll using IntersectionObserver
-  const reveals = document.querySelectorAll('.feature-card, .screen-card, .testimonial, .hero-copy');
-  if('IntersectionObserver' in window){
-    const obs = new IntersectionObserver((entries)=>{
-      for(const e of entries){
-        if(e.isIntersecting){
-          e.target.classList.add('reveal');
-          obs.unobserve(e.target);
-        }
+function syncTimer() {
+  cancelAnimationFrame(frame);
+  if (!playing || !visible || document.hidden) return;
+  lastTime = performance.now();
+  frame = requestAnimationFrame(tick);
+}
+
+function setPlaying(value) {
+  if (elapsed >= duration && value) showScreen(0);
+  playing = value;
+  playback.setAttribute('aria-label', playing ? 'Pause tour' : 'Play tour');
+  playback.querySelector('use').setAttribute('href', playing ? '#pause' : '#play');
+  if (!playing && (elapsed === 0 || elapsed >= duration)) {
+    chapterList.style.removeProperty('--progress');
+  }
+  if (!playing) stage.classList.remove('highlight');
+  syncTimer();
+}
+
+function selectScreen(index, direction) {
+  showScreen(index, direction);
+  setPlaying(false);
+}
+
+$('#start-tour').addEventListener('click', () => {
+  showScreen(0);
+  setPlaying(true);
+});
+playback.addEventListener('click', () => setPlaying(!playing));
+theme.addEventListener('click', () => {
+  const dark = stage.classList.toggle('dark');
+  theme.setAttribute('aria-pressed', dark);
+  theme.title = dark ? 'Preview light mode' : 'Preview dark mode';
+  theme.querySelector('use').setAttribute('href', dark ? '#sun' : '#moon');
+  screens.forEach((image, i) => {
+    image.src = `assets/screens/${chapters[i].dataset.screen}${dark ? '-dark' : ''}.webp`;
+  });
+});
+$('#prev').addEventListener('click', () => selectScreen(current - 1, -1));
+$('#next').addEventListener('click', () => selectScreen(current + 1, 1));
+all('[data-screen]').forEach(control => {
+  control.addEventListener('click', () => {
+    const index = chapters.findIndex(item => item.dataset.screen === control.dataset.screen);
+    selectScreen(index, index < current ? -1 : 1);
+  });
+});
+$('#showcase').addEventListener('keydown', event => {
+  if (!['ArrowRight', 'ArrowLeft'].includes(event.key)) return;
+  event.preventDefault();
+  const direction = event.key === 'ArrowRight' ? 1 : -1;
+  selectScreen(current + direction, direction);
+  if (chapters.includes(event.target)) chapters[current].focus({ preventScroll: true });
+});
+
+let touchStart;
+stage.addEventListener('touchstart', event => {
+  touchStart = event.touches.length === 1 ? event.touches[0] : null;
+}, { passive: true });
+stage.addEventListener('touchend', event => {
+  if (!touchStart) return;
+  const dx = touchStart.clientX - event.changedTouches[0].clientX;
+  const dy = touchStart.clientY - event.changedTouches[0].clientY;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+    const direction = Math.sign(dx);
+    selectScreen(current + direction, direction);
+  }
+  touchStart = null;
+});
+reduceMotion.addEventListener('change', () => {
+  if (reduceMotion.matches) {
+    setPlaying(false);
+    chapterList.style.removeProperty('--progress');
+  }
+});
+document.addEventListener('visibilitychange', syncTimer);
+showScreen(0);
+
+if ('IntersectionObserver' in window) {
+  const tourObserver = new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    syncTimer();
+  }, { threshold: .35 });
+  tourObserver.observe(stage);
+
+  const entrance = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('revealed');
+        entrance.unobserve(entry.target);
       }
-    },{threshold:0.12});
-    reveals.forEach(r=>obs.observe(r));
-  } else {
-    reveals.forEach(r=>r.classList.add('reveal'));
+    }
+  }, { threshold: .12 });
+  all('[data-reveal], .tour-stage, .tour-info').forEach(item => entrance.observe(item));
+
+  const nav = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const link = $('.nav-list a[href="#' + entry.target.id + '"]');
+      if (entry.isIntersecting) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  }, { rootMargin: '-22% 0px -77% 0px' });
+  all('.nav-list a').forEach(link => nav.observe($(link.hash)));
+}
+
+// Build the chart and labels from the same sample amounts.
+const donut = $('.donut');
+const categories = all('[data-amount]');
+const total = categories.reduce((sum, item) => sum + Number(item.dataset.amount), 0);
+let angle = 0;
+const stops = categories.map((item, index) => {
+  const amount = Number(item.dataset.amount);
+  const share = amount / total;
+  const start = angle;
+  angle += 360 * share;
+  const middle = (start + angle) / 2;
+  function highlight() {
+    categories.forEach(button => button.setAttribute('aria-pressed', button === item));
+    $('.donut small').textContent = item.textContent;
+    $('.donut strong').textContent = '₱' + amount.toLocaleString('en-US');
+    $('.donut span').textContent = Math.round(100 * share) + '% of spending';
+    donut.style.setProperty('--offset', -middle + 'deg');
   }
-
-  // Showcase carousel
-  if(showcaseTrack && showcaseSlides.length){
-    let currentIndex = 0;
-    let slideWidth = showcaseSlides[0].getBoundingClientRect().width;
-    let slideGap = 18;
-
-    function updateCarouselMetrics(){
-      const firstSlide = showcaseSlides[0];
-      if(!firstSlide) return;
-      slideWidth = firstSlide.getBoundingClientRect().width;
-      const secondSlide = showcaseSlides[1];
-      slideGap = secondSlide ? Math.max(0, secondSlide.offsetLeft - firstSlide.offsetLeft - slideWidth) : 18;
-    }
-
-    function setActiveSlide(index){
-      currentIndex = Math.max(0, Math.min(index, showcaseSlides.length - 1));
-      showcaseDots.forEach((dot, dotIndex) => {
-        dot.classList.toggle('is-active', dotIndex === currentIndex);
-        dot.setAttribute('aria-current', dotIndex === currentIndex ? 'true' : 'false');
-      });
-      if(showcasePrev) showcasePrev.disabled = currentIndex === 0;
-      if(showcaseNext) showcaseNext.disabled = currentIndex === showcaseSlides.length - 1;
-    }
-
-    function scrollToSlide(index){
-      updateCarouselMetrics();
-      setActiveSlide(index);
-      const left = currentIndex * (slideWidth + slideGap);
-      if(prefersReduced) showcaseTrack.scrollLeft = left;
-      else showcaseTrack.scrollTo({left, behavior:'smooth'});
-    }
-
-    if(showcasePrev){
-      showcasePrev.addEventListener('click', () => {
-        scrollToSlide(currentIndex - 1);
-      });
-    }
-
-    if(showcaseNext){
-      showcaseNext.addEventListener('click', () => {
-        scrollToSlide(currentIndex + 1);
-      });
-    }
-
-    showcaseDots.forEach((dot, index) => {
-      dot.addEventListener('click', () => {
-        scrollToSlide(index);
-      });
-    });
-
-    let scrollTimer;
-    showcaseTrack.addEventListener('scroll', () => {
-      window.clearTimeout(scrollTimer);
-      scrollTimer = window.setTimeout(() => {
-        updateCarouselMetrics();
-        const step = Math.max(1, slideWidth + slideGap);
-        const index = Math.round(showcaseTrack.scrollLeft / step);
-        setActiveSlide(index);
-      }, 60);
-    }, {passive:true});
-
-    window.addEventListener('resize', () => {
-      scrollToSlide(currentIndex);
-    });
-
-    updateCarouselMetrics();
-    setActiveSlide(0);
-  }
-
-})();
+  item.addEventListener('click', highlight);
+  if (index === 0) highlight();
+  return `${item.style.getPropertyValue('--slice')} ${start}deg ${angle}deg`;
+});
+donut.style.setProperty('--segments', 'conic-gradient(' + stops.join(',') + ')');
